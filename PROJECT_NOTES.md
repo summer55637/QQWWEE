@@ -11,11 +11,13 @@
 - GitHub：`summer55637/QQWWEE`
 - 預設分支：`main`
 - 正式外掛檔案：`seal-survivors-helper.user.js`
-- 目前版本：`2.5.0`
+- 目前版本：`2.5.1`
 - 安裝／更新網址：  
   https://raw.githubusercontent.com/summer55637/QQWWEE/main/seal-survivors-helper.user.js
 - 外掛的 `@updateURL` 和 `@downloadURL` 都指向上述 Raw URL。
 - 2.5.0 是以 2.4.4 為基礎，加入 GitHub／Tampermonkey 更新來源；保留 2.4.4 的功能程式碼。
+- 2.5.1 延續 2.5.0，新增實際戰鬥頁 `game.bundle.js` 指紋檢查；首次使用建立基準，之後偵測到指紋變動會在面板警告，若瀏覽器已允許通知也會送出桌面通知；面板按鈕可將已檢查的核心設為新基準。
+- 2.5.1 的加速倍率擴充為 1～10 倍，並將每幀模擬時間上限提高到 10 倍容量。
 - 使用者已回報安裝 2.5.0 並完成外掛測試；沒有逐項測試紀錄，因此不要自行宣稱每項功能都已驗證。
 
 ## 重要既有脈絡
