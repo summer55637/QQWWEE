@@ -964,7 +964,7 @@
 
     for (const state of trackedGameStates) {
       // lastRealTime 是用來計算「真實經過多久」；simulatedTime 是交給遊戲的時鐘。
-      // 兩者不能互相覆蓋，否則 5× 時 simulatedTime 會比真實時間快，切換時倒退。
+      // 兩者不能互相覆蓋，否則 10× 時 simulatedTime 會比真實時間快，切換時倒退。
       state.lastRealTime = now;
       state.pendingMs = 0;
       state.wasHidden = hidden;
