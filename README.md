@@ -26,3 +26,7 @@ https://raw.githubusercontent.com/summer55637/QQWWEE/main/seal-survivors-helper.
 ## 版本紀錄
 
 - **2.5.0**：加入 GitHub 固定更新來源；保留 2.4.4 的戰鬥功能。
+
+## 專案維護備註
+
+長期開發基準、既有資料脈絡、升版原則與發布流程請看 [PROJECT_NOTES.md](./PROJECT_NOTES.md)。每次維護前先讀取這份備註，避免重複詢問已提供的資料。
