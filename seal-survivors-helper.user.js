@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         希望倖存者｜戰鬥輔助・自訂技能寶箱・全物品吸取・背景戰鬥・1～5倍速
+// @name         希望倖存者｜戰鬥輔助・自訂技能寶箱・全物品吸取・背景戰鬥・1～10倍速
 // @namespace    seal-survivors-tools
-// @version      2.5.0
-// @description  v2.5.0：加入 Tampermonkey 自動更新來源；保留 v2.4.4 戰鬥功能。
+// @version      2.5.1
+// @description  v2.5.1：加入遊戲核心變動偵測及 1～10 倍速；保留原有功能。
 // @match        https://seal-survivors-test.onrender.com/*
 // @run-at       document-start
 // @grant        none
@@ -70,7 +70,7 @@
         autoGoldenChest: saved.autoGoldenChest === true,
         background: saved.background !== false,
         speedEnabled: saved.speedEnabled === true,
-        speed: [1, 2, 3, 4, 5].includes(Number(saved.speed))
+        speed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(Number(saved.speed))
           ? Number(saved.speed) : 1,
         autoSkillChoice: saved.autoSkillChoice === true,
         autoChestChoice: saved.autoChestChoice === true,
@@ -102,6 +102,183 @@
   }
 
   const isBattleStage = () => getBattleStageId() !== '';
+
+  // =========================================================
+  // 遊戲核心變動偵測
+  // 只讀取實際戰鬥頁載入的 game.bundle.js；首次建立基準，
+  // 後續核心指紋不同時提醒使用者，不會自行修改或停用功能。
+  // =========================================================
+  const GAME_CORE_STORE_KEY = 'seal-survivors-game-core-baseline-v1';
+  let gameCoreStatus = { state: 'waiting', message: '遊戲核心：等待偵測' };
+  let gameCoreCheckStarted = false;
+  let gameCoreCheckAttempts = 0;
+
+  function readGameCoreRecord() {
+    try {
+      const value = JSON.parse(localStorage.getItem(GAME_CORE_STORE_KEY) || 'null');
+      return value && typeof value === 'object' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeGameCoreRecord(value) {
+    try {
+      localStorage.setItem(GAME_CORE_STORE_KEY, JSON.stringify(value));
+    } catch (error) {
+      console.warn('[遊戲更新偵測] 無法儲存核心指紋：', error);
+    }
+  }
+
+  function findGameBundleURL() {
+    const candidates = [
+      ...performance.getEntriesByType('resource').map(entry => entry.name),
+      ...Array.from(document.scripts, script => script.src).filter(Boolean)
+    ];
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      try {
+        const url = new URL(candidates[i], location.href);
+        if (url.origin === location.origin &&
+            /(?:^|\/)game\.bundle\.js$/i.test(url.pathname)) {
+          return url.href;
+        }
+      } catch {}
+    }
+    return '';
+  }
+
+  async function fingerprintGameBundle(url) {
+    // 優先使用伺服器 ETag；若沒有可用標頭，再下載核心計算 SHA-256。
+    try {
+      const head = await fetch(url, {
+        method: 'HEAD',
+        cache: 'no-store',
+        credentials: 'same-origin'
+      });
+      if (head.ok) {
+        const etag = head.headers.get('etag');
+        const modified = head.headers.get('last-modified');
+        const length = head.headers.get('content-length');
+        if (etag) {
+          return {
+            signature: `${url}|etag:${etag}|size:${length || ''}`,
+            method: 'ETag'
+          };
+        }
+        if (modified && length) {
+          return {
+            signature: `${url}|modified:${modified}|size:${length}`,
+            method: 'Last-Modified'
+          };
+        }
+      }
+    } catch {}
+
+    const response = await fetch(url, {
+      cache: 'no-store',
+      credentials: 'same-origin'
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    if (!window.crypto?.subtle?.digest) {
+      throw new Error('瀏覽器不支援 SHA-256 指紋');
+    }
+    const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+    const hex = Array.from(new Uint8Array(digest), value =>
+      value.toString(16).padStart(2, '0')
+    ).join('');
+    return { signature: `${url}|sha256:${hex}`, method: 'SHA-256' };
+  }
+
+  function acknowledgeGameCoreUpdate() {
+    const record = readGameCoreRecord();
+    if (!record?.currentSignature) return;
+    record.baselineSignature = record.currentSignature;
+    record.baselineURL = record.currentURL || record.baselineURL || '';
+    record.baselineAt = Date.now();
+    delete record.detectedSignature;
+    delete record.detectedAt;
+    writeGameCoreRecord(record);
+    gameCoreStatus = {
+      state: 'current',
+      message: `遊戲核心：已確認目前版本（${record.method || '指紋'}）`
+    };
+    updatePanel();
+  }
+
+  async function checkGameCoreUpdate(url) {
+    if (gameCoreCheckStarted || !isBattleStage()) return;
+    gameCoreCheckStarted = true;
+    gameCoreCheckAttempts++;
+    gameCoreStatus = { state: 'checking', message: '遊戲核心：正在檢查變動…' };
+    updatePanel();
+
+    try {
+      const result = await fingerprintGameBundle(url);
+      const now = Date.now();
+      const record = readGameCoreRecord();
+
+      if (!record?.baselineSignature) {
+        const initial = {
+          baselineSignature: result.signature,
+          currentSignature: result.signature,
+          baselineURL: url,
+          currentURL: url,
+          baselineAt: now,
+          checkedAt: now,
+          method: result.method
+        };
+        writeGameCoreRecord(initial);
+        gameCoreStatus = {
+          state: 'baseline',
+          message: `遊戲核心：已建立首次基準（${result.method}）`
+        };
+      } else if (record.baselineSignature !== result.signature) {
+        const isNewChange = record.detectedSignature !== result.signature;
+        record.currentSignature = result.signature;
+        record.currentURL = url;
+        record.checkedAt = now;
+        record.method = result.method;
+        record.detectedSignature = result.signature;
+        record.detectedAt = isNewChange ? now : (record.detectedAt || now);
+        writeGameCoreRecord(record);
+        gameCoreStatus = {
+          state: 'changed',
+          message: '⚠ 遊戲核心：偵測到變動！請檢查外掛相容性'
+        };
+        if (isNewChange) {
+          console.warn('[遊戲更新偵測] game.bundle.js 指紋已變更。請檢查外掛相容性。');
+          try {
+            if (window.Notification && Notification.permission === 'granted') {
+              new Notification('希望倖存者：偵測到遊戲更新', {
+                body: '遊戲核心已變更，請檢查戰鬥輔助外掛相容性。'
+              });
+            }
+          } catch {}
+        }
+      } else {
+        record.currentSignature = result.signature;
+        record.currentURL = url;
+        record.checkedAt = now;
+        record.method = result.method;
+        delete record.detectedSignature;
+        delete record.detectedAt;
+        writeGameCoreRecord(record);
+        gameCoreStatus = {
+          state: 'current',
+          message: `遊戲核心：未發現變動（${result.method}）`
+        };
+      }
+    } catch (error) {
+      console.warn('[遊戲更新偵測] 檢查失敗：', error);
+      gameCoreStatus = {
+        state: 'error',
+        message: '遊戲核心：檢查失敗，稍後會重試'
+      };
+      gameCoreCheckStarted = gameCoreCheckAttempts >= 3;
+    }
+    updatePanel();
+  }
 
   // 快速選牌：H10 的原生減少動態效果分支會跳過進場、退場及升級等待，
   // 仍由原版 V()/C() 開放選牌、原版 choose() 套用卡牌。不改全域計時器。
@@ -742,7 +919,7 @@
 
   const MAX_STEP_MS = 50;
   const MAX_REAL_ELAPSED_MS = 1000;
-  const MAX_SIMULATION_MS_PER_FRAME = MAX_REAL_ELAPSED_MS * 5;
+  const MAX_SIMULATION_MS_PER_FRAME = MAX_REAL_ELAPSED_MS * 10;
   const MAX_STEPS_PER_FRAME = Math.ceil(
     MAX_SIMULATION_MS_PER_FRAME / MAX_STEP_MS
   );
@@ -1608,6 +1785,14 @@
       if (goldenChestStatus.textContent !== message) goldenChestStatus.textContent = message;
     }
 
+    const gameUpdateNode = panelShadow.querySelector('.line-game-update');
+    if (gameUpdateNode) {
+      gameUpdateNode.textContent = gameCoreStatus.message;
+      gameUpdateNode.classList.toggle('warning', gameCoreStatus.state === 'changed' || gameCoreStatus.state === 'error');
+    }
+    const acknowledgeButton = panelShadow.querySelector('[data-ack-game-update]');
+    if (acknowledgeButton) acknowledgeButton.hidden = gameCoreStatus.state !== 'changed';
+
     if (loopStatus) {
       loopStatus.textContent = gameLoopDetected
         ? (getRealHidden() && settings.background
@@ -1845,6 +2030,25 @@
           overflow-wrap:anywhere;
         }
 
+        .line-game-update.warning {
+          color:#ff9b8f;
+          font-weight:700;
+        }
+
+        .game-update-ack {
+          display:block;
+          width:100%;
+          padding:6px 8px;
+          border:1px solid #9a6d42;
+          border-radius:6px;
+          background:#4b3828;
+          color:#ffe2b8;
+          font-size:10px;
+          cursor:pointer;
+        }
+
+        .game-update-ack[hidden] { display:none; }
+
         .foot {
           padding:0 10px 9px;
           color:#928d84;
@@ -1855,7 +2059,7 @@
       <section class="panel">
         <header class="head">
           <strong>戰鬥地圖輔助控制</strong>
-          <span class="tag">2.5.0</span>
+          <span class="tag">2.5.1</span>
         </header>
 
         <div class="body">
@@ -1940,6 +2144,11 @@
             <button type="button" data-speed="3">3×</button>
             <button type="button" data-speed="4">4×</button>
             <button type="button" data-speed="5">5×</button>
+            <button type="button" data-speed="6">6×</button>
+            <button type="button" data-speed="7">7×</button>
+            <button type="button" data-speed="8">8×</button>
+            <button type="button" data-speed="9">9×</button>
+            <button type="button" data-speed="10">10×</button>
           </div>
 
           <div class="status">
@@ -1947,6 +2156,8 @@
             <div class="line-pickup">自動吸取：等待掉落座標</div>
             <div class="line-golden-chest">黃金寶箱吸取：關閉</div>
             <div class="line-loop">戰鬥更新迴圈：等待中</div>
+            <div class="line-game-update">遊戲核心：等待偵測</div>
+            <button type="button" class="game-update-ack" data-ack-game-update hidden>已檢查，將目前核心設為基準</button>
             <div class="line-choice">卡牌自動選擇：已關閉</div>
             <div class="line-choice-motion">快速選牌：關閉</div>
             <div class="line-distance">全圖距離：關閉</div>
@@ -2019,6 +2230,12 @@
     });
 
     panelShadow.addEventListener('click', event => {
+      const acknowledgeButton = event.target.closest('[data-ack-game-update]');
+      if (acknowledgeButton) {
+        acknowledgeGameCoreUpdate();
+        return;
+      }
+
       const toggle = event.target.closest('[data-toggle]');
 
       if (toggle) {
@@ -2145,6 +2362,12 @@
   }, 100);
 
   setInterval(() => {
+    if (!isBattleStage() || gameCoreCheckStarted) return;
+    const bundleURL = findGameBundleURL();
+    if (bundleURL) checkGameCoreUpdate(bundleURL);
+  }, 2000);
+
+  setInterval(() => {
     if (!gameCanvas || !gameCanvas.isConnected) {
       gameCanvas =
         document.querySelector('.viewport canvas') ||
@@ -2157,6 +2380,6 @@
   }, 300);
 
   console.info(
-    '[戰鬥地圖輔助] 2.5.0 已載入。自動更新來源已設定。'
+    '[戰鬥地圖輔助] 2.5.1 已載入。遊戲核心變動偵測與 1～10 倍速已啟用。'
   );
 })();
